@@ -1,0 +1,15 @@
+{
+  "slug": "soul-battle",
+  "title": "SOUL BATTLE",
+  "emoji": "🎼",
+  "category": "액션",
+  "description": "직접 만든 음악으로 싸우는 언더테일풍 보스전",
+  "longDescription": "언더테일 스타일의 보스전인데, 배경음악을 Python으로 직접 작곡해서 넣었습니다. 잔잔한 테마가 보스전 음악으로 바뀌는 순간이 이 게임의 핵심입니다. 하트를 움직여 탄막을 피하면서 보스를 쓰러뜨려 보세요.",
+  "techStack": [
+    "HTML Canvas",
+    "JavaScript",
+    "Python"
+  ],
+  "createdAt": "2026-02",
+  "featured": false
+}

@@ -1,0 +1,1248 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SOUL BATTLE — 언더테일 스타일 보스전</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%; background: #000; color: #fff;
+    font-family: "Courier New", monospace;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden; user-select: none;
+  }
+  #wrap { text-align: center; }
+  canvas { background: #000; display: block; margin: 0 auto; image-rendering: pixelated; }
+  #hud {
+    width: 640px; margin: 8px auto 0; display: flex;
+    justify-content: space-between; align-items: center; font-size: 15px; letter-spacing: 1px;
+  }
+  #hpbar { width: 200px; height: 20px; background: #500; border: 1px solid #fff; position: relative; }
+  #hpfill { height: 100%; background: #ff2020; width: 100%; transition: width .12s; }
+  #hint { margin-top: 10px; font-size: 12px; color: #888; letter-spacing: 1px; }
+  .kt { color: #ffcf3f; }
+  #overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.9);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; z-index: 10;
+  }
+  #overlay h1 { font-size: 34px; letter-spacing: 3px; margin-bottom: 6px; }
+  #overlay p { color: #aaa; margin: 6px 0; font-size: 14px; line-height: 1.7; }
+  .btn {
+    margin-top: 22px; padding: 12px 30px; font-size: 18px; font-family: inherit;
+    background: #000; color: #fff; border: 2px solid #fff; cursor: pointer; letter-spacing: 2px;
+  }
+  .btn:hover { background: #fff; color: #000; }
+  .hidden { display: none !important; }
+  #msg { margin-top: 6px; height: 20px; font-size: 14px; color: #ffcf3f; letter-spacing: 1px; }
+
+  /* 제작자(치트) 패널 */
+  #cheat {
+    position: fixed; top: 14px; right: 14px; z-index: 20; width: 220px;
+    background: #0a0a12; border: 2px solid #48d0ff; box-shadow: 0 0 18px rgba(72,208,255,.5);
+    padding: 12px 14px; font-size: 12px; letter-spacing: 1px;
+  }
+  #cheat h3 { color: #48d0ff; font-size: 14px; margin-bottom: 8px; text-align: center; }
+  #cheat .row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 5px 0; border-bottom: 1px dashed #1c3040; cursor: pointer;
+  }
+  #cheat .row:hover { color: #48d0ff; }
+  #cheat .row:last-child { border-bottom: none; }
+  #cheat .st { font-weight: bold; }
+  #cheat .on  { color: #4fff8f; }
+  #cheat .off { color: #666; }
+  #cheat .key { color: #ffcf3f; }
+  #cheatBadge {
+    position: fixed; bottom: 12px; right: 14px; z-index: 20; color: #48d0ff; font-size: 12px;
+    letter-spacing: 2px; text-shadow: 0 0 8px rgba(72,208,255,.8);
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="msg"></div>
+  <canvas id="cv" width="640" height="420"></canvas>
+  <div id="hud">
+    <span>보스 <span class="kt" id="bossname">???</span></span>
+    <span>HP <span id="hptext">92 / 92</span></span>
+    <div id="hpbar"><div id="hpfill"></div></div>
+    <span>TIME <span class="kt" id="timer">0.0</span></span>
+  </div>
+  <div id="hint">← ↑ → ↓ 이동 · 하트(SOUL)로 총알을 피하세요 · 노래가 끝날 때까지 버티면 승리!</div>
+</div>
+
+<!-- 제작자(치트) 패널 -->
+<div id="cheat" class="hidden">
+  <h3>★ 제작자 모드 ★</h3>
+  <div class="row" data-cheat="god">  <span><span class="key">[1]</span> 무적</span>       <span class="st off" id="st-god">OFF</span></div>
+  <div class="row" data-cheat="slow"> <span><span class="key">[2]</span> 슬로우 총알</span> <span class="st off" id="st-slow">OFF</span></div>
+  <div class="row" data-cheat="clear"><span><span class="key">[3]</span> 총알 전멸</span>   <span class="st">▶</span></div>
+  <div class="row" data-cheat="heal"> <span><span class="key">[4]</span> HP 완전회복</span> <span class="st">▶</span></div>
+  <div class="row" data-cheat="win">  <span><span class="key">[5]</span> 즉시 승리</span>   <span class="st">▶</span></div>
+</div>
+<div id="cheatBadge" class="hidden">◈ 제작자 모드</div>
+
+<div id="overlay"></div>
+
+<audio id="bgm" preload="auto"></audio>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const BOX = { x: 190, y: 70, w: 260, h: 260 };     // 전투 박스
+const ROOM = { x: 40, y: 40, w: 560, h: 340 };      // 로비 방
+
+const bgm = document.getElementById('bgm');
+const overlay = document.getElementById('overlay');
+const hpFill = document.getElementById('hpfill');
+const hpText = document.getElementById('hptext');
+const timerEl = document.getElementById('timer');
+const bossNameEl = document.getElementById('bossname');
+const msgEl = document.getElementById('msg');
+const cheatPanel = document.getElementById('cheat');
+const cheatBadge = document.getElementById('cheatBadge');
+
+const MAXHP = 92;
+let scene = 'menu';   // 'menu' | 'battle' | 'lobby' | 'ending'
+let bossIdx = 0;
+let state = null;     // 전투 상태
+let lobby = null;     // 로비 상태
+const NORMAL_LAST = 1;      // (구) 정규 진행 마지막 보스. 아래 NORMAL_ORDER로 대체
+const SANS_IDX = 4;         // 샌즈(정규 보스3) 인덱스
+const NORMAL_ORDER = [0, 1, 4];   // 정규 진행 순서: 수호자 → 심연 → 샌즈
+let gasterSecret = false;   // 지금 비밀 보스(가스터) 전투 중인가
+let gasterDefeated = false; // 가스터를 이미 물리쳤는가
+let creatorSecret = false;  // 지금 히든 보스(제작자) 전투 중인가
+let creatorDefeated = false;// 제작자를 이미 물리쳤는가
+const CREATOR_IDX = 3;      // 제작자 보스 인덱스
+
+// ===========================================================================
+// 보스 정의: 각자 다른 음악 / 다른 공격 패턴
+// ===========================================================================
+const BOSSES = [
+  {
+    name: '수호자', song: 'boss1_long.wav', bulletColor: '#ffffff',
+    intro: ['* 수호자가 앞을 가로막는다.', '* 너는 결의로 맞선다!'],
+    // songT(초)에 따른 페이즈
+    phase(t) {   // 보스1: 입문용 — 여유로운 간격
+      if (t < 12)  return { p:0, name:'???',         rate: 820, kinds:['side'] };
+      if (t < 24)  return { p:1, name:'수호자',       rate: 640, kinds:['side','vert'] };
+      if (t < 60)  return { p:2, name:'수호자',       rate: 500, kinds:['side','vert','aim'] };
+      if (t < 72)  return { p:2, name:'각성한 수호자', rate: 400, kinds:['side','vert','aim'] };
+      if (t < 84)  return { p:1, name:'각성한 수호자', rate: 560, kinds:['side','vert'] };  // 브레이크
+      if (t < 120) return { p:3, name:'각성한 수호자', rate: 360, kinds:['side','vert','aim','blaster'] };
+      return         { p:2, name:'최종 국면',         rate: 400, kinds:['side','vert','aim'] };
+    }
+  },
+  {
+    name: '심연(深淵)', song: 'boss2.wav', bulletColor: '#c86bff',
+    intro: ['* 로비 저편, 보라빛 그림자가 깨어난다.', '* 심연이 너를 응시한다...'],
+    // 완전히 다른 패턴: 나선탄 / 벽 / 유도탄
+    phase(t) {
+      if (t < 10)  return { p:0, name:'???',       rate: 600, kinds:['vert'] };
+      if (t < 24)  return { p:1, name:'심연',       rate: 430, kinds:['vert','spiral'] };
+      if (t < 48)  return { p:2, name:'심연',       rate: 330, kinds:['spiral','wall'] };
+      if (t < 60)  return { p:3, name:'광란의 심연', rate: 270, kinds:['spiral','wall','homing'] };
+      if (t < 72)  return { p:2, name:'광란의 심연', rate: 430, kinds:['vert','side'] };     // 브레이크
+      if (t < 100) return { p:4, name:'광란의 심연', rate: 250, kinds:['spiral','wall','homing','blaster'] };
+      return         { p:5, name:'종막',           rate: 280, kinds:['spiral','wall','homing','blaster'] };
+    }
+  },
+  {
+    name: 'W.D. 가스터', song: 'boss3.wav', bulletColor: '#dfe3ff',
+    intro: ['* 부서진 하얀 얼굴이 공간을 일그러뜨린다.', '* [ 관측되지 않은 자, 가스터 ]'],
+    // 완전히 다른 패턴: 산탄 / 조여오는 링 / 십자 블래스터
+    phase(t) {
+      if (t < 16)  return { p:0, name:'???',            rate: 700, kinds:['blaster'] };
+      if (t < 32)  return { p:1, name:'W.D. 가스터',     rate: 520, kinds:['shards','blaster'] };
+      if (t < 56)  return { p:2, name:'W.D. 가스터',     rate: 430, kinds:['shards','ring'] };
+      if (t < 72)  return { p:3, name:'분열하는 가스터', rate: 350, kinds:['shards','ring','crossblast'] };
+      if (t < 84)  return { p:2, name:'분열하는 가스터', rate: 520, kinds:['shards','blaster'] };  // 브레이크
+      if (t < 108) return { p:4, name:'분열하는 가스터', rate: 310, kinds:['shards','ring','crossblast','blaster'] };
+      return         { p:5, name:'침묵',                rate: 360, kinds:['ring','crossblast','blaster'] };
+    }
+  },
+  {
+    // ── 히든 보스: 제작자(THE CREATOR) — 로비 벽 코너에서만 진입. 엄청난 난이도. ──
+    name: '제작자', song: 'boss_battle.wav', bulletColor: '#ff5a5a',
+    intro: ['* 이 세계를 만든 자가 코드 사이에서 걸어 나온다.', '* [ THE CREATOR ]'],
+    phase(t) {   // 처음부터 고밀도. 모든 탄종을 뒤섞어 쏟아붓는다.
+      if (t < 6)   return { p:3, name:'???',            rate: 300, kinds:['side','vert','aim'] };
+      if (t < 18)  return { p:4, name:'제작자',          rate: 235, kinds:['side','vert','aim','shards','blaster'] };
+      if (t < 32)  return { p:5, name:'제작자',          rate: 195, kinds:['spiral','wall','homing','shards','blaster'] };
+      if (t < 40)  return { p:4, name:'디버깅 중...',     rate: 300, kinds:['aim','shards','vert'] };            // 짧은 브레이크
+      if (t < 56)  return { p:6, name:'전능한 제작자',    rate: 165, kinds:['spiral','wall','homing','shards','ring','crossblast','aim'] };
+      return          { p:6, name:'…이건 버그가 아니다', rate: 150, kinds:['spiral','wall','homing','shards','ring','crossblast','blaster','aim','side','vert'] };
+    }
+  },
+  {
+    // ── 정규 보스3: 샌즈(sans) — 완전히 다른 패턴(뼈 + 게스터 블래스터 난사) ── (index 4)
+    // 곡을 루프시키고 elapsed(경과) 기준으로 진행. winAt초를 버티면 승리.
+    name: 'sans', song: 'megalovania_style.wav', bulletColor: '#ffffff',
+    loopSong: true, useElapsed: true, winAt: 55,
+    intro: ['* 심연 너머, 게으른 미소가 기다린다.', "* 「 …you're gonna have a bad time. 」"],
+    phase(t) {   // t = 전투 경과 시간(초)
+      if (t < 6)   return { p:0, name:'sans',           rate: 900,  kinds:['gauntlet'] };
+      if (t < 14)  return { p:1, name:'sans',           rate: 780,  kinds:['gauntlet','bonerain'] };
+      if (t < 24)  return { p:2, name:'sans',           rate: 1000, kinds:['bonesweep','bonerain'] };
+      if (t < 30)  return { p:1, name:'* ...귀찮네.',    rate: 1400, kinds:['bonerain'] };            // 브레이크
+      if (t < 40)  return { p:3, name:'* 진심이야?',     rate: 820,  kinds:['sansblast','gauntlet','bonerain'] };
+      if (t < 50)  return { p:4, name:'MEGALOVANIA',    rate: 680,  kinds:['sansblast','bonesweep','gauntlet','bonerain'] };
+      return          { p:5, name:'* 게으름은 여기까지.', rate: 620,  kinds:['sansblast','bonesweep','gauntlet','bonerain'] };
+    }
+  }
+];
+
+// ===========================================================================
+// 입력 & 제작자 모드
+// ===========================================================================
+const keys = {};
+const CREATOR_PW = '13570';
+const cheat = { unlocked:false, god:false, slow:false };
+let pwBuf = '';
+
+function unlockCheat() {
+  if (cheat.unlocked) return;
+  cheat.unlocked = true;
+  cheatPanel.classList.remove('hidden');
+  cheatBadge.classList.remove('hidden');
+  flashMsg('★ 제작자 모드 해금! ★');
+}
+function toggleCheat(name) {
+  if (!cheat.unlocked) return;
+  if (name === 'god')       { cheat.god = !cheat.god;   setStatus('st-god', cheat.god);  flashMsg(cheat.god?'무적 ON':'무적 OFF'); }
+  else if (name === 'slow') { cheat.slow = !cheat.slow; setStatus('st-slow', cheat.slow); flashMsg(cheat.slow?'슬로우 ON':'슬로우 OFF'); }
+  else if (name === 'clear'){ if (state) { state.bullets = []; state.blasters = []; } flashMsg('총알 전멸!'); }
+  else if (name === 'heal') { if (state) state.hp = state.maxHp; flashMsg('HP 완전회복!'); }
+  else if (name === 'win')  { if (scene==='battle' && state && !state.over && !state.win) { state.win = true; winBattle(); } }
+}
+function setStatus(id, on) {
+  const el = document.getElementById(id);
+  el.textContent = on ? 'ON' : 'OFF';
+  el.className = 'st ' + (on ? 'on' : 'off');
+}
+let flashT = null;
+function flashMsg(text) {
+  msgEl.textContent = text;
+  clearTimeout(flashT);
+  flashT = setTimeout(() => { msgEl.textContent = ''; }, 1400);
+}
+cheatPanel.querySelectorAll('.row').forEach(r => r.addEventListener('click', () => toggleCheat(r.dataset.cheat)));
+
+document.addEventListener('keydown', e => {
+  if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' ','Enter'].includes(e.key)) e.preventDefault();
+  keys[e.key] = true;
+  if (e.key >= '0' && e.key <= '9') {
+    pwBuf = (pwBuf + e.key).slice(-CREATOR_PW.length);
+    if (pwBuf === CREATOR_PW) { unlockCheat(); pwBuf = ''; }
+  }
+  if (cheat.unlocked && scene === 'battle') {
+    if (e.key === '1') toggleCheat('god');
+    else if (e.key === '2') toggleCheat('slow');
+    else if (e.key === '3') toggleCheat('clear');
+    else if (e.key === '4') toggleCheat('heal');
+    else if (e.key === '5') toggleCheat('win');
+  }
+  // 로비 상호작용 (보스/연습장/강아지)
+  if (scene === 'lobby' && lobby && (e.key === 'Enter' || e.key === ' ' || e.key === 'z' || e.key === 'Z')) {
+    lobbyInteract();
+  }
+  // 연습장 조작
+  if (scene === 'practice' && state) {
+    const t = bgm.currentTime;
+    if (e.key === 'Escape') exitPractice();
+    else if (e.key === '1') setPracticeBoss(0);
+    else if (e.key === '2') setPracticeBoss(1);
+    else if (e.key === '3' && gasterDefeated) setPracticeBoss(2);   // 비밀 보스는 발견 후 연습 가능
+    else if (e.key === '4') setPracticeBoss(SANS_IDX);              // 샌즈 연습
+    else if (e.key === '0') { state.autoSpawn = !state.autoSpawn; flashMsg(state.autoSpawn?'자동 ON':'자동 OFF'); }
+    else if (e.key === ' ') { state.bullets = []; state.blasters = []; }
+    else if (e.key === 'q' || e.key === 'Q') spawnBullet('side', t);
+    else if (e.key === 'w' || e.key === 'W') spawnBullet('vert', t);
+    else if (e.key === 'e' || e.key === 'E') spawnBullet('aim', t);
+    else if (e.key === 'r' || e.key === 'R') spawnBullet('spiral', t);
+    else if (e.key === 't' || e.key === 'T') spawnBullet('wall', t);
+    else if (e.key === 'y' || e.key === 'Y') spawnBullet('homing', t);
+    else if (e.key === 'u' || e.key === 'U') spawnBullet('blaster', t);
+    else if (e.key === 'b' || e.key === 'B') spawnBullet('gauntlet', t);
+    else if (e.key === 'n' || e.key === 'N') spawnBullet('bonerain', t);
+    else if (e.key === 'm' || e.key === 'M') spawnBullet('bonesweep', t);
+    else if (e.key === 'k' || e.key === 'K') spawnBullet('sansblast', t);
+  }
+});
+document.addEventListener('keyup', e => { keys[e.key] = false; });
+
+// ===========================================================================
+// 그리기 유틸
+// ===========================================================================
+function drawHeart(x, y, r, color) {
+  ctx.save(); ctx.translate(x, y); ctx.fillStyle = color;
+  ctx.beginPath();
+  const s = r / 8;
+  ctx.moveTo(0, 6*s);
+  ctx.bezierCurveTo(-8*s, -2*s, -6*s, -9*s, 0, -4*s);
+  ctx.bezierCurveTo(6*s, -9*s, 8*s, -2*s, 0, 6*s);
+  ctx.fill(); ctx.restore();
+}
+
+// ===========================================================================
+// 전투(battle)
+// ===========================================================================
+function newBattleState() {
+  return {
+    soul: { x: BOX.x+BOX.w/2, y: BOX.y+BOX.h/2, r: 8, speed: 2.0 },
+    hp: MAXHP, maxHp: MAXHP, bullets: [], blasters: [], invuln: 0, spawnTimer: 0,
+    over: false, win: false, spiral: 0, practice: false, autoSpawn: true,
+    phaseMsg: '', phaseMsgT: 0, lastPhase: -1,
+    items: [], healTimer: HEAL_INTERVAL,   // 회복약: 30초마다 등장
+    elapsed: 0,   // 전투 경과 시간(ms) — 루프곡 보스(샌즈) 진행 기준
+  };
+}
+
+const HEAL_INTERVAL = 30000;   // 회복약 등장 간격(ms)
+
+// 회복약을 박스 안 임의 위치에 등장시킨다
+function spawnHealItem() {
+  const m = 26;   // 벽에서 여유
+  state.items.push({
+    x: BOX.x + m + Math.random()*(BOX.w-2*m),
+    y: BOX.y + m + Math.random()*(BOX.h-2*m),
+    r: 9, bob: Math.random()*Math.PI*2,
+  });
+}
+
+// 회복약 획득 효과: HP 절반 회복, 이미 절반 이상이면 최대 HP +10
+function applyHealItem() {
+  const s = state;
+  const half = Math.floor(s.maxHp/2);
+  if (s.hp >= half) {          // 다 채워져 있거나 이미 반 이상 채워져 있으면
+    s.maxHp += 10;
+    s.hp += 10;                // 늘어난 최대치만큼 함께 채워줌
+    flashMsg('최대 HP +10!');
+  } else {                     // 아직 반 미만이면 절반만큼 회복
+    s.hp = Math.min(s.maxHp, s.hp + half);
+    flashMsg('HP 회복!');
+  }
+}
+
+const PHASE_MSG = {
+  1: '* 무언가 다가온다...',
+  2: '* 공기가 무거워진다.',
+  3: '* 적이 각성했다!',
+  4: '* 전력을 다한다!',
+  5: '* 마지막이다. 버텨라!',
+};
+
+function spawnBullet(kind, songT) {
+  const s = state, boss = BOSSES[bossIdx], col = boss.bulletColor;
+  const boss2 = bossIdx === 1;
+  if (kind === 'side') {
+    const fl = Math.random() < 0.5;
+    const y = BOX.y+20 + Math.random()*(BOX.h-40);
+    s.bullets.push({ x: fl?BOX.x-20:BOX.x+BOX.w+20, y, w:22, h:8,
+      vx:(fl?1:-1)*(songT>22?3.0:1.9), vy:0, type:'rect', color:col });
+  } else if (kind === 'vert') {
+    const ft = Math.random() < 0.5;
+    const x = BOX.x+20 + Math.random()*(BOX.w-40);
+    s.bullets.push({ x, y: ft?BOX.y-20:BOX.y+BOX.h+20, w:8, h:22,
+      vx:0, vy:(ft?1:-1)*(songT>22?3.0:1.9), type:'rect', color:col });
+  } else if (kind === 'aim') {
+    const e = Math.floor(Math.random()*4); let x,y;
+    if (e===0){x=BOX.x;y=BOX.y+Math.random()*BOX.h;}
+    else if (e===1){x=BOX.x+BOX.w;y=BOX.y+Math.random()*BOX.h;}
+    else if (e===2){x=BOX.x+Math.random()*BOX.w;y=BOX.y;}
+    else {x=BOX.x+Math.random()*BOX.w;y=BOX.y+BOX.h;}
+    const dx=s.soul.x-x, dy=s.soul.y-y, d=Math.hypot(dx,dy)||1, sp=2.3;
+    s.bullets.push({ x, y, r:6, vx:dx/d*sp, vy:dy/d*sp, type:'circle', color:'#48d0ff' });
+  } else if (kind === 'spiral') {
+    // 중앙에서 회전하며 방사되는 나선탄 (보스2 시그니처)
+    const cx=BOX.x+BOX.w/2, cy=BOX.y+BOX.h/2, arms=3, sp=1.7;
+    for (let a=0; a<arms; a++) {
+      const ang = s.spiral + a*(Math.PI*2/arms);
+      s.bullets.push({ x:cx, y:cy, r:6, vx:Math.cos(ang)*sp, vy:Math.sin(ang)*sp, type:'circle', color:col });
+    }
+    s.spiral += 0.55;
+  } else if (kind === 'wall') {
+    // 가운데 틈이 있는 이동식 벽 (보스2)
+    // 겹쳐서 막히는 것 방지: 화면에 벽이 이미 있으면 세로탄으로 대체
+    if (s.bullets.some(b => b.wall)) { spawnBullet('vert', songT); return; }
+    const fl = Math.random() < 0.5;
+    const gapH = 46;   // 틈 크게(약 92px) → 통과 쉬움
+    const gapC = BOX.y+55 + Math.random()*(BOX.h-110), vx=(fl?1:-1)*1.5;
+    const x0 = fl?BOX.x-30:BOX.x+BOX.w+30;
+    const topH = (gapC-gapH)-BOX.y;
+    if (topH>4) s.bullets.push({ x:x0, y:BOX.y+topH/2, w:14, h:topH, vx, vy:0, type:'rect', color:col, wall:true });
+    const by0 = gapC+gapH, botH = (BOX.y+BOX.h)-by0;
+    if (botH>4) s.bullets.push({ x:x0, y:by0+botH/2, w:14, h:botH, vx, vy:0, type:'rect', color:col, wall:true });
+  } else if (kind === 'homing') {
+    // 플레이어를 서서히 추적하는 유도탄 (보스2)
+    const e = Math.floor(Math.random()*4); let x,y;
+    if (e===0){x=BOX.x+4;y=BOX.y+Math.random()*BOX.h;}
+    else if (e===1){x=BOX.x+BOX.w-4;y=BOX.y+Math.random()*BOX.h;}
+    else if (e===2){x=BOX.x+Math.random()*BOX.w;y=BOX.y+4;}
+    else {x=BOX.x+Math.random()*BOX.w;y=BOX.y+BOX.h-4;}
+    const dx=s.soul.x-x, dy=s.soul.y-y, d=Math.hypot(dx,dy)||1, sp=1.5;
+    s.bullets.push({ x, y, r:6, vx:dx/d*sp, vy:dy/d*sp, type:'circle', color:'#ff5bd0', homing:true, speed:sp, life:4800 });
+  } else if (kind === 'shards') {
+    // 산탄: 한 지점에서 플레이어 방향으로 부채꼴 발사 (보스3)
+    const e=Math.floor(Math.random()*4); let x,y;
+    if (e===0){x=BOX.x;y=BOX.y+Math.random()*BOX.h;}
+    else if (e===1){x=BOX.x+BOX.w;y=BOX.y+Math.random()*BOX.h;}
+    else if (e===2){x=BOX.x+Math.random()*BOX.w;y=BOX.y;}
+    else {x=BOX.x+Math.random()*BOX.w;y=BOX.y+BOX.h;}
+    const base=Math.atan2(s.soul.y-y, s.soul.x-x), sp=2.3, N=5, spread=0.6;
+    for (let k=0;k<N;k++){
+      const ang=base+(k-(N-1)/2)*(spread/(N-1));
+      s.bullets.push({ x, y, r:5, vx:Math.cos(ang)*sp, vy:Math.sin(ang)*sp, type:'circle', color:col });
+    }
+  } else if (kind === 'ring') {
+    // 조여오는 링: 박스 둘레에서 중심으로 수렴, 한 곳에 통과 틈 (보스3)
+    const cx=BOX.x+BOX.w/2, cy=BOX.y+BOX.h/2, N=18, R=125, sp=1.15;
+    const gapStart=Math.floor(Math.random()*N), gapLen=3;
+    for (let k=0;k<N;k++){
+      let gap=false;
+      for (let g=0;g<gapLen;g++) if (k===(gapStart+g)%N) gap=true;
+      if (gap) continue;
+      const ang=k/N*Math.PI*2;
+      s.bullets.push({ x:cx+Math.cos(ang)*R, y:cy+Math.sin(ang)*R, r:5,
+        vx:-Math.cos(ang)*sp, vy:-Math.sin(ang)*sp, type:'circle', color:col });
+    }
+  } else if (kind === 'crossblast') {
+    // 플레이어 현재 위치를 겨냥한 십자 레이저 (보스3)
+    const cy=Math.max(BOX.y+35, Math.min(BOX.y+BOX.h-35, s.soul.y));
+    const cx=Math.max(BOX.x+35, Math.min(BOX.x+BOX.w-35, s.soul.x));
+    s.blasters.push({ orient:'h', pos:cy, side:Math.random()<0.5?'L':'R', age:0 });
+    s.blasters.push({ orient:'v', pos:cx, side:Math.random()<0.5?'T':'B', age:0 });
+  } else if (kind === 'blaster') {
+    // 가스터 블래스터: 가로/세로 한 줄을 조준(경고) 후 레이저 발사
+    if (Math.random() < 0.5) {
+      const pos = BOX.y+35 + Math.random()*(BOX.h-70);
+      s.blasters.push({ orient:'h', pos, side: Math.random()<0.5?'L':'R', age:0 });
+    } else {
+      const pos = BOX.x+35 + Math.random()*(BOX.w-70);
+      s.blasters.push({ orient:'v', pos, side: Math.random()<0.5?'T':'B', age:0 });
+    }
+  }
+  // ── 샌즈 전용 패턴 (뼈 bone + 블래스터 난사) ──
+  else if (kind === 'gauntlet') {
+    // 위/아래 한쪽에서 밀려오는 '뼈 빗' — 한두 칸 틈만 비어있다
+    const fromTop = Math.random() < 0.5;
+    const n = 9, gap = Math.floor(Math.random()*(n-2));   // 틈: gap, gap+1
+    for (let k=0;k<n;k++){
+      if (k===gap || k===gap+1) continue;
+      const x = BOX.x + 22 + k*((BOX.w-44)/(n-1));
+      const len = 48 + Math.random()*10;
+      const y0 = fromTop ? BOX.y-len/2 : BOX.y+BOX.h+len/2;
+      s.bullets.push({ x, y:y0, w:9, h:len, vx:0, vy:(fromTop?1:-1)*2.5, type:'rect', color:'#ffffff', bone:true });
+    }
+  } else if (kind === 'bonerain') {
+    // 위에서 쏟아지는 뼈 비 — 무작위 x, 빠르게 낙하
+    const drops = 3;
+    for (let k=0;k<drops;k++){
+      const x = BOX.x+16 + Math.random()*(BOX.w-32), len = 30;
+      s.bullets.push({ x, y:BOX.y-len, w:8, h:len, vx:0, vy:3.5, type:'rect', color:'#ffffff', bone:true });
+    }
+  } else if (kind === 'bonesweep') {
+    // 통과 틈이 있는 뼈 벽이 좌/우로 빠르게 휩쓴다 (한 번에 하나만)
+    if (s.bullets.some(b => b.sweep)) { spawnBullet('bonerain', songT); return; }
+    const fromL = Math.random() < 0.5;
+    const gapH = 62, gapC = BOX.y+52 + Math.random()*(BOX.h-104), vx=(fromL?1:-1)*2.7;
+    const x0 = fromL?BOX.x-24:BOX.x+BOX.w+24;
+    const topH = (gapC-gapH/2)-BOX.y;
+    if (topH>6) s.bullets.push({ x:x0, y:BOX.y+topH/2, w:12, h:topH, vx, vy:0, type:'rect', color:'#ffffff', bone:true, sweep:true });
+    const by0 = gapC+gapH/2, botH=(BOX.y+BOX.h)-by0;
+    if (botH>6) s.bullets.push({ x:x0, y:by0+botH/2, w:12, h:botH, vx, vy:0, type:'rect', color:'#ffffff', bone:true, sweep:true });
+  } else if (kind === 'sansblast') {
+    // 게스터 블래스터 난사: 2~3문을 동시에 서로 다른 각도로 발사
+    const count = 2 + (Math.random()<0.5?1:0);
+    for (let k=0;k<count;k++){
+      if (Math.random() < 0.5) {
+        const pos = BOX.y+30 + Math.random()*(BOX.h-60);
+        s.blasters.push({ orient:'h', pos, side: Math.random()<0.5?'L':'R', age:0 });
+      } else {
+        const pos = BOX.x+30 + Math.random()*(BOX.w-60);
+        s.blasters.push({ orient:'v', pos, side: Math.random()<0.5?'T':'B', age:0 });
+      }
+    }
+  }
+}
+const BL_WARN = 950, BL_FIRE = 520;   // 블래스터 조준/발사 시간(ms)
+
+// 뼈 총알 렌더링: 흰 뼈대(양 끝 마디)
+function drawBone(b) {
+  ctx.save();
+  ctx.fillStyle = b.color;
+  ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 4;
+  const vertical = b.h >= b.w;
+  ctx.fillRect(b.x-b.w/2, b.y-b.h/2, b.w, b.h);   // 뼈대
+  const k = (vertical ? b.w : b.h) * 0.9;         // 마디 반경
+  ctx.beginPath();
+  if (vertical) {
+    ctx.arc(b.x, b.y-b.h/2, k, 0, Math.PI*2);
+    ctx.arc(b.x, b.y+b.h/2, k, 0, Math.PI*2);
+  } else {
+    ctx.arc(b.x-b.w/2, b.y, k, 0, Math.PI*2);
+    ctx.arc(b.x+b.w/2, b.y, k, 0, Math.PI*2);
+  }
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSkull(x, y, rot, firing) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+  ctx.shadowColor = firing ? '#48d0ff' : '#ffffff';
+  ctx.shadowBlur = firing ? 12 : 4;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(-12,-9); ctx.lineTo(11,-9); ctx.lineTo(16,0); ctx.lineTo(11,9); ctx.lineTo(-12,9); ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(9,-6,11,12);                 // 주둥이(포신)
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = firing ? '#48d0ff' : '#101018';
+  ctx.fillRect(-7,-5,5,5); ctx.fillRect(1,-5,5,5);  // 눈
+  ctx.restore();
+}
+
+// 제작자(THE CREATOR): 코드에 둘러싸인 붉은 실루엣
+function drawCreator(cx, cy) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  // 주변을 감도는 글리치 코드 조각
+  ctx.font = '10px "Courier New", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(255,90,90,0.35)';
+  const glyphs = ['{', '}', '<', '>', '/', '01', ';;', '()'];
+  for (let i = 0; i < 6; i++) {
+    const a = i/6*Math.PI*2 + (Math.floor(performance.now()/120)%6);
+    ctx.fillText(glyphs[i%glyphs.length], Math.cos(a)*34, Math.sin(a)*20);
+  }
+  // 후드 실루엣
+  ctx.shadowColor = '#ff5a5a'; ctx.shadowBlur = 14;
+  ctx.fillStyle = '#161018';
+  ctx.beginPath();
+  ctx.moveTo(0, -22); ctx.lineTo(16, -4); ctx.lineTo(12, 16);
+  ctx.lineTo(-12, 16); ctx.lineTo(-16, -4); ctx.closePath();
+  ctx.fill();
+  // 붉은 눈 두 개 (깜빡임)
+  ctx.shadowBlur = 8;
+  const blink = Math.floor(performance.now()/500)%7 === 0;
+  ctx.fillStyle = blink ? '#3a1010' : '#ff3b3b';
+  ctx.fillRect(-7, -6, 5, 3); ctx.fillRect(3, -6, 5, 3);
+  ctx.restore();
+  ctx.textAlign = 'left';
+}
+
+// 샌즈: 씩 웃는 해골 (왼쪽 눈에 파란 불꽃)
+function drawSans(cx, cy) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  // 머리
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.ellipse(0, -1, 21, 18, 0, 0, Math.PI*2); ctx.fill();
+  // 눈구멍
+  ctx.fillStyle = '#000';
+  ctx.beginPath(); ctx.arc(-8, -3, 5.5, 0, Math.PI*2); ctx.arc(8, -3, 5.5, 0, Math.PI*2); ctx.fill();
+  // 왼쪽 눈 파란 불꽃(깜빡임)
+  const on = Math.floor(performance.now()/450)%5 !== 0;
+  if (on) {
+    ctx.save(); ctx.shadowColor = '#35c6ff'; ctx.shadowBlur = 14; ctx.fillStyle = '#35c6ff';
+    ctx.beginPath(); ctx.arc(-8, -3, 2.6, 0, Math.PI*2); ctx.fill(); ctx.restore();
+  }
+  // 씩 웃는 입
+  ctx.strokeStyle = '#000'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-12, 8); ctx.lineTo(12, 8); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-5, 8); ctx.lineTo(-5, 13); ctx.moveTo(0, 8); ctx.lineTo(0, 13); ctx.moveTo(5, 8); ctx.lineTo(5, 13);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// 가스터(W.D. Gaster) 정식 배틀 스프라이트:
+//   꽉 찬 흰 달걀 머리 + 오른쪽 깨진 눈(금) + 옅은 미소
+//   (full이면 리브드 칼라 · 흐르는 검은 로브(흰 윤곽) · 중앙 뾰족한 흰 줄무늬)
+function drawGaster(cx, cy, sc, full) {
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(sc, sc);
+
+  if (full) {
+    // ── 흐르는 검은 로브(흰 윤곽): 둥근 어깨 → 잘록한 허리 → 물결치는 밑단 ──
+    ctx.fillStyle = '#000';
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-6, 14);
+    ctx.quadraticCurveTo(-30, 18, -40, 46);      // 왼 어깨
+    ctx.quadraticCurveTo(-48, 80, -34, 108);     // 왼 옆구리
+    ctx.quadraticCurveTo(-30, 122, -42, 138);    // 왼 밑단 물결
+    ctx.quadraticCurveTo(-22, 132, -13, 142);
+    ctx.quadraticCurveTo(0, 132, 13, 142);
+    ctx.quadraticCurveTo(22, 132, 42, 138);
+    ctx.quadraticCurveTo(30, 122, 34, 108);      // 오른 옆구리
+    ctx.quadraticCurveTo(48, 80, 40, 46);
+    ctx.quadraticCurveTo(30, 18, 6, 14);         // 오른 어깨
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+
+    // ── 가슴 중앙 흰 줄무늬(아래로 뾰족) ──
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.moveTo(-9, 22); ctx.lineTo(9, 22); ctx.lineTo(4, 66); ctx.lineTo(0, 78); ctx.lineTo(-4, 66); ctx.closePath();
+    ctx.fill();
+    // 줄무늬 세로 리지
+    ctx.strokeStyle = '#9aa'; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(0, 26); ctx.lineTo(0, 70); ctx.stroke();
+
+    // ── 리브드 칼라(둥근 옷깃 + 가로 홈) ──
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.ellipse(0, 16, 15, 8.5, 0, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(-11, 13); ctx.quadraticCurveTo(0, 18, 11, 13); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-12, 17); ctx.quadraticCurveTo(0, 22, 12, 17); ctx.stroke();
+  }
+
+  // ── 머리: 꽉 찬 흰 달걀(위가 둥글고 턱이 살짝 좁음) ──
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.moveTo(0, -30);
+  ctx.bezierCurveTo(14, -30, 18, -14, 16, -3);
+  ctx.bezierCurveTo(14, 11, 8, 17, 0, 17);
+  ctx.bezierCurveTo(-8, 17, -14, 11, -16, -3);
+  ctx.bezierCurveTo(-18, -14, -14, -30, 0, -30);
+  ctx.closePath(); ctx.fill();
+
+  // ── 오른쪽 깨진 눈(검은 금): 눈 구멍 + 위·아래로 갈라진 금 ──
+  ctx.fillStyle = '#000';
+  ctx.beginPath();                              // 깨진 눈(각진 검은 자국)
+  ctx.moveTo(3, -11); ctx.lineTo(11, -8); ctx.lineTo(8, -2); ctx.lineTo(4, -4); ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#000'; ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(6, -10); ctx.lineTo(9, -20); ctx.lineTo(5, -27); ctx.stroke();   // 위로
+  ctx.beginPath(); ctx.moveTo(6, -3); ctx.lineTo(9, 5); ctx.lineTo(6, 11); ctx.stroke();        // 아래로
+
+  // ── 옅은 미소 ──
+  ctx.lineWidth = 1.7;
+  ctx.beginPath(); ctx.arc(-1, 3, 8.5, 0.12*Math.PI, 0.75*Math.PI); ctx.stroke();
+
+  ctx.restore();
+}
+
+function updateBattle(dt, songT) {
+  const s = state, boss = BOSSES[bossIdx];
+  s.elapsed += dt;
+  const spd = s.soul.speed;
+  if (keys['ArrowLeft'])  s.soul.x -= spd;
+  if (keys['ArrowRight']) s.soul.x += spd;
+  if (keys['ArrowUp'])    s.soul.y -= spd;
+  if (keys['ArrowDown'])  s.soul.y += spd;
+  s.soul.x = Math.max(BOX.x+s.soul.r, Math.min(BOX.x+BOX.w-s.soul.r, s.soul.x));
+  s.soul.y = Math.max(BOX.y+s.soul.r, Math.min(BOX.y+BOX.h-s.soul.r, s.soul.y));
+
+  const ph = boss.phase(songT);
+  bossNameEl.textContent = ph.name;
+  if (ph.p !== s.lastPhase) {
+    s.lastPhase = ph.p;
+    if (PHASE_MSG[ph.p]) { s.phaseMsg = PHASE_MSG[ph.p]; s.phaseMsgT = 2.2; }
+  }
+  s.spawnTimer -= dt;
+  if (s.spawnTimer <= 0) {
+    s.spawnTimer = ph.rate;
+    if (!(s.practice && !s.autoSpawn)) {   // 연습장에서 자동 OFF면 스폰 정지
+      const rk = () => ph.kinds[Math.floor(Math.random()*ph.kinds.length)];
+      spawnBullet(rk(), songT);
+      if (ph.p >= 3 && Math.random() < 0.45) spawnBullet(rk(), songT);
+      if (ph.p >= 5 && Math.random() < 0.3)  spawnBullet(rk(), songT);
+      if (creatorSecret) {   // 제작자: 극악 밀도 — 추가 탄막
+        if (Math.random() < 0.6) spawnBullet(rk(), songT);
+        if (ph.p >= 6 && Math.random() < 0.5) spawnBullet(rk(), songT);
+      }
+    }
+  }
+
+  // 회복약: 30초마다 박스 안에 등장 (연습장 제외)
+  if (!s.practice) {
+    s.healTimer -= dt;
+    if (s.healTimer <= 0) { s.healTimer += HEAL_INTERVAL; spawnHealItem(); }
+  }
+  // 회복약 획득 판정 (하트가 닿으면 회복)
+  for (let i = s.items.length-1; i >= 0; i--) {
+    const it = s.items[i];
+    it.bob += dt/300;
+    if (Math.hypot(it.x-s.soul.x, it.y-s.soul.y) < it.r+s.soul.r) {
+      s.items.splice(i,1);
+      applyHealItem();
+    }
+  }
+
+  if (s.invuln > 0) s.invuln -= dt;
+  const sf = cheat.slow ? 0.33 : 1;
+  for (let i = s.bullets.length-1; i >= 0; i--) {
+    const b = s.bullets[i];
+    if (b.homing) {
+      const dx=s.soul.x-b.x, dy=s.soul.y-b.y, d=Math.hypot(dx,dy)||1;
+      const tx=dx/d*b.speed, ty=dy/d*b.speed, turn=0.05;
+      b.vx += (tx-b.vx)*turn; b.vy += (ty-b.vy)*turn;
+      const m=Math.hypot(b.vx,b.vy)||1; b.vx=b.vx/m*b.speed; b.vy=b.vy/m*b.speed;
+      b.life -= dt; if (b.life <= 0) { s.bullets.splice(i,1); continue; }
+    }
+    b.x += b.vx*sf; b.y += b.vy*sf;
+    if (b.x<BOX.x-70||b.x>BOX.x+BOX.w+70||b.y<BOX.y-70||b.y>BOX.y+BOX.h+70) { s.bullets.splice(i,1); continue; }
+    let hit = false;
+    if (b.type === 'circle') {
+      hit = Math.hypot(b.x-s.soul.x, b.y-s.soul.y) < b.r+s.soul.r-2;
+    } else {
+      const cx=Math.max(b.x-b.w/2,Math.min(s.soul.x,b.x+b.w/2));
+      const cy=Math.max(b.y-b.h/2,Math.min(s.soul.y,b.y+b.h/2));
+      hit = Math.hypot(s.soul.x-cx, s.soul.y-cy) < s.soul.r-1;
+    }
+    if (hit && s.invuln <= 0) {
+      if (cheat.god || s.practice) { s.invuln = 200; }
+      else {
+        s.hp -= (b.type==='circle')?6:5;
+        s.invuln = 800;
+        if (s.hp <= 0) { s.hp = 0; s.over = true; }
+      }
+    }
+  }
+  // 블래스터 처리
+  for (let i = s.blasters.length-1; i >= 0; i--) {
+    const bl = s.blasters[i];
+    bl.age += dt*sf;
+    if (bl.age >= BL_WARN+BL_FIRE) { s.blasters.splice(i,1); continue; }
+    const firing = bl.age >= BL_WARN;
+    if (firing && s.invuln <= 0) {
+      const half = 9 + s.soul.r;
+      const inBeam = bl.orient==='h'
+        ? Math.abs(s.soul.y-bl.pos) < half
+        : Math.abs(s.soul.x-bl.pos) < half;
+      if (inBeam) {
+        if (cheat.god || s.practice) { s.invuln = 200; }
+        else { s.hp -= 8; s.invuln = 800; if (s.hp<=0){s.hp=0;s.over=true;} }
+      }
+    }
+  }
+  if (s.phaseMsgT > 0) s.phaseMsgT -= dt/1000;
+}
+
+function renderBattle() {
+  const s = state;
+  ctx.clearRect(0,0,W,H);
+  // 제작자(히든 보스) 스프라이트
+  if (bossIdx === CREATOR_IDX) {
+    const gx = W/2 + (Math.random()<0.2 ? (Math.random()*8-4) : 0);
+    drawCreator(gx, 40);
+  }
+  // 보스3(가스터) 스프라이트를 박스 위에 표시 (미세한 글리치 흔들림)
+  if (bossIdx === 2) {
+    const gx = W/2 + (Math.random()<0.12 ? (Math.random()*6-3) : 0);
+    drawGaster(gx, 38, 0.66);
+  }
+  // 샌즈 스프라이트
+  if (bossIdx === SANS_IDX) drawSans(W/2, 40);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 4;
+  ctx.strokeRect(BOX.x, BOX.y, BOX.w, BOX.h);
+  for (const b of s.bullets) {
+    if (b.bone) { drawBone(b); continue; }
+    ctx.fillStyle = b.color;
+    if (b.type === 'circle') { ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill(); }
+    else ctx.fillRect(b.x-b.w/2, b.y-b.h/2, b.w, b.h);
+  }
+  // 블래스터 & 레이저
+  for (const bl of s.blasters) {
+    const firing = bl.age >= BL_WARN;
+    const beamW = firing ? 18 : 2;
+    const rot = bl.orient==='h' ? (bl.side==='L'?0:Math.PI)
+                                : (bl.side==='T'?Math.PI/2:-Math.PI/2);
+    ctx.save();
+    if (firing) { ctx.shadowColor = '#48d0ff'; ctx.shadowBlur = 16; ctx.fillStyle = 'rgba(255,255,255,0.92)'; }
+    else { ctx.fillStyle = 'rgba(255,70,70,0.55)'; }   // 조준 경고선(빨강)
+    if (bl.orient === 'h') ctx.fillRect(BOX.x, bl.pos-beamW/2, BOX.w, beamW);
+    else                   ctx.fillRect(bl.pos-beamW/2, BOX.y, beamW, BOX.h);
+    ctx.restore();
+    // 해골포
+    if (bl.orient === 'h') drawSkull(bl.side==='L'?BOX.x-16:BOX.x+BOX.w+16, bl.pos, rot, firing);
+    else                   drawSkull(bl.pos, bl.side==='T'?BOX.y-16:BOX.y+BOX.h+16, rot, firing);
+  }
+
+  // 회복약(초록 하트) — 위아래로 살짝 떠다니며 은은하게 빛남
+  for (const it of s.items) {
+    const oy = Math.sin(it.bob)*2;
+    ctx.save();
+    ctx.shadowColor = '#3cff7a'; ctx.shadowBlur = 12;
+    drawHeart(it.x, it.y+oy, it.r*2, '#3cff7a');
+    ctx.restore();
+  }
+
+  const blink = s.invuln > 0 && Math.floor(performance.now()/80)%2 === 0;
+  if (!blink) drawHeart(s.soul.x, s.soul.y, s.soul.r*2, '#ff2020');
+  if (s.phaseMsgT > 0) {
+    ctx.fillStyle = '#fff'; ctx.font = '16px "Courier New", monospace';
+    ctx.textAlign = 'center'; ctx.fillText(s.phaseMsg, W/2, 40); ctx.textAlign = 'left';
+  }
+}
+
+function battleFrame(dt) {
+  const boss = BOSSES[bossIdx];
+  // 샌즈처럼 곡을 루프하는 보스는 전투 경과시간으로 진행/판정
+  const t = boss.useElapsed ? (state.elapsed + dt)/1000 : bgm.currentTime;
+  updateBattle(dt, t);
+  renderBattle();
+  hpFill.style.width = (state.hp/state.maxHp*100)+'%';
+  hpText.textContent = state.hp + ' / ' + state.maxHp;
+  timerEl.textContent = t.toFixed(1);
+  if (state.over) { loseBattle(); return; }
+  const done = boss.useElapsed
+    ? (t >= boss.winAt)
+    : (bgm.ended || (bgm.duration && t >= bgm.duration-0.2));
+  if (!state.win && done) { state.win = true; winBattle(); }
+}
+
+// ===========================================================================
+// 로비(lobby) — 탑다운 이동, 보스2와 대면
+// ===========================================================================
+const DOG_MSGS = [
+  '* 하얀 강아지가 새근새근 잠들어 있다.',
+  '* 쓰다듬었다. 강아지가 행복해한다. ♥',
+  '* 강아지가 낑낑댄다... 무언가를 아는 듯하다.',
+  '* 강아지가 컹! 짖는다 — 공간이 일그러진다!!',
+];
+
+function newLobby(nextIdx) {
+  return {
+    nextBoss: nextIdx,
+    player: { x: ROOM.x+ROOM.w/2, y: ROOM.y+ROOM.h/2, r: 11, speed: 1.7 },
+    npc:      { x: ROOM.x+ROOM.w-70, y: ROOM.y+ROOM.h/2 },   // 다음 보스
+    practice: { x: ROOM.x+90, y: ROOM.y+80 },                 // 연습장
+    dog:      { x: ROOM.x+70, y: ROOM.y+ROOM.h-60, gone:false },// 이스터에그
+    creator:  { x: ROOM.x+14, y: ROOM.y+14 },                   // 히든: 왼쪽 위 벽 코너
+    gasterC:  { x: ROOM.x+ROOM.w-14, y: ROOM.y+ROOM.h-14 },     // 히든: 오른쪽 아래 벽 코너(가스터)
+    near: null, t: 0,
+    hearts: [], msg: '', msgT: 0, dogCount: 0, triggerGasterT: null, triggerCreatorT: null,
+  };
+}
+
+function lobbyFloatHearts(x, y, n) {
+  for (let i = 0; i < n; i++) {
+    lobby.hearts.push({ x: x+(Math.random()*30-15), y, vy: -0.4-Math.random()*0.5, life: 1600 });
+  }
+}
+function lobbySay(text) { lobby.msg = text; lobby.msgT = 2600; }
+
+function updateLobby(dt) {
+  const L = lobby, p = L.player;
+  if (keys['ArrowLeft'])  p.x -= p.speed;
+  if (keys['ArrowRight']) p.x += p.speed;
+  if (keys['ArrowUp'])    p.y -= p.speed;
+  if (keys['ArrowDown'])  p.y += p.speed;
+  p.x = Math.max(ROOM.x+16, Math.min(ROOM.x+ROOM.w-16, p.x));
+  p.y = Math.max(ROOM.y+16, Math.min(ROOM.y+ROOM.h-16, p.y));
+  L.t += dt;
+
+  // 가장 가까운 상호작용 대상 판정
+  const near = (o) => o && !o.gone && Math.hypot(p.x-o.x, p.y-o.y) < 52;
+  if (near(L.npc)) L.near = 'boss';
+  else if (near(L.practice)) L.near = 'practice';
+  else if (near(L.dog)) L.near = 'dog';
+  else if (Math.hypot(p.x-L.creator.x, p.y-L.creator.y) < 34) L.near = 'creator';  // 왼쪽 위 벽 코너
+  else if (Math.hypot(p.x-L.gasterC.x, p.y-L.gasterC.y) < 34) L.near = 'gaster';   // 오른쪽 아래 벽 코너
+  else L.near = null;
+
+  // 떠다니는 하트 이펙트
+  for (let i = L.hearts.length-1; i >= 0; i--) {
+    const h = L.hearts[i]; h.y += h.vy*dt*0.06; h.life -= dt;
+    if (h.life <= 0) L.hearts.splice(i, 1);
+  }
+  if (L.msgT > 0) L.msgT -= dt;
+
+  // 비밀 보스(가스터) 소환 카운트다운
+  if (L.triggerGasterT != null) {
+    L.triggerGasterT -= dt;
+    if (L.triggerGasterT <= 0) { L.triggerGasterT = null; startSecretBoss(); }
+  }
+  // 히든 보스(제작자) 소환 카운트다운
+  if (L.triggerCreatorT != null) {
+    L.triggerCreatorT -= dt;
+    if (L.triggerCreatorT <= 0) { L.triggerCreatorT = null; startCreatorBoss(); }
+  }
+}
+
+// 로비에서 상호작용 키를 눌렀을 때
+function lobbyInteract() {
+  const L = lobby;
+  if (L.near === 'boss') { startBattle(L.nextBoss); }
+  else if (L.near === 'creator') {
+    // 벽 코너의 균열 → 히든 보스 제작자 소환
+    if (L.triggerCreatorT != null) return;
+    lobbySay('* 벽의 균열이 벌어진다... 제작자가 깨어난다!!');
+    L.triggerCreatorT = 1400;
+  }
+  else if (L.near === 'gaster') {
+    // 오른쪽 아래 코너의 일그러짐 → 비밀 보스 가스터 소환
+    if (L.triggerGasterT != null) return;
+    lobbySay('* 공간이 일그러진다... 관측되지 않은 자가 다가온다!!');
+    L.triggerGasterT = 1400;
+  }
+  else if (L.near === 'practice') { enterPractice(); }
+  else if (L.near === 'dog') {
+    if (gasterDefeated) {   // 이미 가스터를 물리침 → 평범한 강아지
+      lobbySay('* 강아지가 흡족한 표정으로 당신을 본다. ♥');
+      lobbyFloatHearts(L.dog.x, L.dog.y-10, 4);
+      return;
+    }
+    L.dogCount++;
+    lobbySay(DOG_MSGS[Math.min(L.dogCount, DOG_MSGS.length-1)]);
+    lobbyFloatHearts(L.dog.x, L.dog.y-10, 5);
+    if (L.dogCount >= DOG_MSGS.length) {
+      // 충분히 쓰다듬음 → 비밀 보스 가스터 소환!
+      L.dog.gone = true;
+      L.triggerGasterT = 1500;
+    }
+  }
+}
+
+function renderLobby() {
+  const L = lobby;
+  ctx.clearRect(0,0,W,H);
+  // 바닥
+  ctx.fillStyle = '#0b0b14';
+  ctx.fillRect(ROOM.x, ROOM.y, ROOM.w, ROOM.h);
+  // 타일 격자
+  ctx.strokeStyle = '#15151f'; ctx.lineWidth = 1;
+  for (let gx = ROOM.x; gx <= ROOM.x+ROOM.w; gx += 40) {
+    ctx.beginPath(); ctx.moveTo(gx, ROOM.y); ctx.lineTo(gx, ROOM.y+ROOM.h); ctx.stroke();
+  }
+  for (let gy = ROOM.y; gy <= ROOM.y+ROOM.h; gy += 40) {
+    ctx.beginPath(); ctx.moveTo(ROOM.x, gy); ctx.lineTo(ROOM.x+ROOM.w, gy); ctx.stroke();
+  }
+  // 벽 테두리
+  ctx.strokeStyle = '#3a3a55'; ctx.lineWidth = 4;
+  ctx.strokeRect(ROOM.x, ROOM.y, ROOM.w, ROOM.h);
+
+  // 오른쪽 출구(문)
+  ctx.fillStyle = '#241436';
+  ctx.fillRect(ROOM.x+ROOM.w-14, ROOM.y+ROOM.h/2-30, 14, 60);
+
+  // 히든: 왼쪽 위 벽 코너의 미세한 균열 (제작자 봉인)
+  {
+    const cr = L.creator, gl = 0.4 + 0.35*Math.abs(Math.sin(L.t/260));
+    ctx.save();
+    ctx.strokeStyle = `rgba(255,90,90,${gl.toFixed(3)})`;
+    ctx.lineWidth = 1.5; ctx.shadowColor = '#ff5a5a'; ctx.shadowBlur = 6;
+    ctx.beginPath();
+    ctx.moveTo(cr.x-6, cr.y-6); ctx.lineTo(cr.x, cr.y+2);
+    ctx.lineTo(cr.x-4, cr.y+7); ctx.lineTo(cr.x+3, cr.y+13);
+    ctx.moveTo(cr.x, cr.y+2); ctx.lineTo(cr.x+7, cr.y-3);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 히든: 오른쪽 아래 벽 코너의 일그러짐 (가스터 봉인)
+  {
+    const gc = L.gasterC, gl = 0.4 + 0.4*Math.abs(Math.sin(L.t/190 + 1));
+    ctx.save();
+    ctx.strokeStyle = `rgba(200,215,255,${gl.toFixed(3)})`;
+    ctx.lineWidth = 1.5; ctx.shadowColor = '#a0c0ff'; ctx.shadowBlur = 7;
+    ctx.beginPath();
+    ctx.moveTo(gc.x+6, gc.y+6); ctx.lineTo(gc.x, gc.y-2);
+    ctx.lineTo(gc.x+4, gc.y-7); ctx.lineTo(gc.x-3, gc.y-13);
+    ctx.moveTo(gc.x, gc.y-2); ctx.lineTo(gc.x-7, gc.y+3);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 연습장 — 훈련용 표적 더미
+  const pr = L.practice;
+  ctx.save(); ctx.translate(pr.x, pr.y);
+  ctx.fillStyle = '#2a3a2a'; ctx.fillRect(-16, 6, 32, 6);        // 받침
+  ctx.strokeStyle = '#7bd47b'; ctx.lineWidth = 3;
+  for (let rr = 16; rr > 0; rr -= 6) {                            // 과녁
+    ctx.beginPath(); ctx.arc(0, -6, rr, 0, Math.PI*2); ctx.stroke();
+  }
+  ctx.fillStyle = '#7bd47b'; ctx.beginPath(); ctx.arc(0, -6, 3, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = '#7bd47b'; ctx.font = '11px "Courier New", monospace'; ctx.textAlign = 'center';
+  ctx.fillText('연습장', pr.x, pr.y+26);
+
+  // 이스터에그 — 하얀 강아지
+  if (!L.dog.gone) {
+    const dg = L.dog, wob = Math.sin(L.t/300)*1.5;
+    ctx.save(); ctx.translate(dg.x, dg.y+wob);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-11, -5, 22, 12);                 // 몸
+    ctx.fillRect(-14, -8, 9, 9);                   // 머리
+    ctx.fillRect(9, -2, 5, 4);                     // 꼬리
+    ctx.fillStyle = '#111'; ctx.fillRect(-12, -6, 2, 2);  // 눈
+    ctx.restore();
+  }
+
+  // 다음 보스 NPC — 심연(보라 다이아) 또는 가스터(조각난 얼굴)
+  const n = L.npc, pulse = 4*Math.sin(L.t/220);
+  if (L.nextBoss === SANS_IDX) {
+    ctx.save();
+    ctx.shadowColor = '#35c6ff'; ctx.shadowBlur = 14;
+    drawSans(n.x, n.y);
+    ctx.restore();
+  } else if (L.nextBoss === 2) {
+    ctx.save();
+    ctx.shadowColor = '#a0c0ff'; ctx.shadowBlur = 16;
+    drawGaster(n.x, n.y-14, 0.85, true);
+    ctx.restore();
+  } else {
+    ctx.save(); ctx.translate(n.x, n.y);
+    ctx.shadowColor = '#c86bff'; ctx.shadowBlur = 18;
+    ctx.fillStyle = '#5a2a8f';
+    ctx.beginPath();
+    ctx.moveTo(0, -22-pulse); ctx.lineTo(18, 0); ctx.lineTo(0, 22+pulse); ctx.lineTo(-18, 0);
+    ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ff5bd0';
+    ctx.beginPath(); ctx.arc(0, -2, 4, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  // 떠다니는 하트(이스터에그 이펙트)
+  for (const h of L.hearts) {
+    ctx.globalAlpha = Math.max(0, h.life/1600);
+    drawHeart(h.x, h.y, 10, '#ff8fb0');
+    ctx.globalAlpha = 1;
+  }
+
+  // 플레이어 캐릭터 (붉은 SOUL을 든 작은 형상)
+  const p = L.player;
+  ctx.fillStyle = '#dcdcff';
+  ctx.fillRect(p.x-6, p.y-2, 12, 12);
+  drawHeart(p.x, p.y-8, 14, '#ff2020');
+
+  // 상단 안내
+  ctx.fillStyle = '#fff'; ctx.font = '13px "Courier New", monospace'; ctx.textAlign = 'center';
+  ctx.fillText('* 시련을 넘었다. 방을 둘러보자...', W/2, ROOM.y-14);
+
+  // 하단: 근처 대상에 따른 프롬프트 / 대화
+  ctx.font = '13px "Courier New", monospace';
+  if (L.msgT > 0) {
+    ctx.fillStyle = '#ff8fb0'; ctx.fillText(L.msg, W/2, ROOM.y+ROOM.h+26);
+  } else if (L.near === 'boss') {
+    const bn = BOSSES[L.nextBoss] ? BOSSES[L.nextBoss].name : '무언가';
+    ctx.fillStyle = '#ffcf3f'; ctx.fillText('* '+bn+' 이(가) 길을 막는다!  [Enter/Space]로 대면', W/2, ROOM.y+ROOM.h+26);
+  } else if (L.near === 'practice') {
+    ctx.fillStyle = '#7bd47b'; ctx.fillText('* 연습장이다.  [Enter/Space]로 보스 패턴 연습', W/2, ROOM.y+ROOM.h+26);
+  } else if (L.near === 'dog') {
+    ctx.fillStyle = '#fff'; ctx.fillText('* 무언가 잠들어 있다...  [Enter/Space]로 살펴보기', W/2, ROOM.y+ROOM.h+26);
+  } else if (L.near === 'creator') {
+    ctx.fillStyle = '#ff5a5a'; ctx.fillText('* 벽에 균열이 있다. 안쪽에서 무언가 응시한다...  [Space]로 마주하기', W/2, ROOM.y+ROOM.h+26);
+  } else if (L.near === 'gaster') {
+    ctx.fillStyle = '#a0c0ff'; ctx.fillText('* 공간이 일그러져 있다. 관측되지 않은 자의 기척...  [Space]로 마주하기', W/2, ROOM.y+ROOM.h+26);
+  } else {
+    ctx.fillStyle = '#888'; ctx.fillText('← ↑ → ↓ 로 이동 · 오른쪽=보스 · 왼쪽위=연습장 · 곳곳에 비밀이?', W/2, ROOM.y+ROOM.h+26);
+  }
+  ctx.textAlign = 'left';
+}
+
+function lobbyFrame(dt) {
+  updateLobby(dt);
+  renderLobby();
+}
+
+// ===========================================================================
+// 연습장(practice) — 무적 상태로 보스 패턴을 익히는 공간
+// ===========================================================================
+let practiceReturn = 1;   // 연습장에서 나가면 돌아갈 로비의 다음 보스
+function enterPractice() {
+  practiceReturn = (lobby && lobby.nextBoss != null) ? lobby.nextBoss : 1;
+  scene = 'practice';
+  bossIdx = 0;
+  state = newBattleState();
+  state.practice = true;
+  state.autoSpawn = true;
+  hideOverlay();
+  bgm.loop = true;
+  bgm.src = BOSSES[0].song;
+  bgm.volume = 0.65;
+  bgm.currentTime = 0;
+  bgm.play().catch(()=>{});
+  flashMsg('연습장 입장 — 무적! 패턴을 익혀보자');
+}
+function setPracticeBoss(i) {
+  bossIdx = i;
+  state.bullets = []; state.blasters = []; state.spiral = 0;
+  bgm.src = BOSSES[i].song; bgm.currentTime = 0; bgm.play().catch(()=>{});
+  flashMsg('연습 대상: ' + BOSSES[i].name);
+}
+function exitPractice() {
+  enterLobby(practiceReturn);   // 로비로 복귀
+}
+function practiceFrame(dt) {
+  const boss = BOSSES[bossIdx];
+  const t = boss.useElapsed ? (state.elapsed + dt)/1000 : bgm.currentTime;
+  updateBattle(dt, t);
+  renderBattle();
+  ctx.fillStyle = '#48d0ff'; ctx.font = '11px "Courier New", monospace'; ctx.textAlign = 'center';
+  ctx.fillText('연습(무적) · [1]수호자 [2]심연' + (gasterDefeated?' [3]가스터':'') + ' [4]샌즈 · [0]자동' + (state.autoSpawn?'ON':'OFF') + ' · [Space]정리 · [Esc]나가기', W/2, 16);
+  ctx.fillText('소환 [Q]뼈 [W]세로 [E]조준 [R]나선 [T]벽 [Y]유도 [U]블래스터 · 샌즈 [B]빗 [N]뼈비 [M]휩쓸기 [K]난사', W/2, H-8);
+  ctx.textAlign = 'left';
+  bossNameEl.textContent = '연습: ' + BOSSES[bossIdx].name;
+  hpText.textContent = '∞'; hpFill.style.width = '100%';
+  timerEl.textContent = t.toFixed(1);
+}
+
+// ===========================================================================
+// 씬 전환
+// ===========================================================================
+function showOverlay(html) {
+  overlay.innerHTML = html;
+  overlay.classList.remove('hidden');
+}
+function hideOverlay() { overlay.classList.add('hidden'); }
+
+function startBattle(idx, secret) {
+  // secret: true|'gaster' → 가스터,  'creator' → 제작자
+  gasterSecret = (secret === true || secret === 'gaster');
+  creatorSecret = (secret === 'creator');
+  bossIdx = idx;
+  scene = 'battle';
+  state = newBattleState();
+  hideOverlay();
+  const boss = BOSSES[idx];
+  bossNameEl.textContent = '???';
+  bgm.loop = !!boss.loopSong;   // 샌즈: 곡 루프
+  bgm.src = boss.song;
+  bgm.volume = 0.85;
+  bgm.currentTime = 0;
+  bgm.play().catch(()=>{});
+}
+
+function startSecretBoss() {
+  // 강아지 이스터에그로 깨어난 비밀 보스: 가스터(인덱스 2)
+  startBattle(2, true);
+}
+
+function startCreatorBoss() {
+  // 로비 벽 코너에서 깨어난 히든 보스: 제작자(인덱스 3)
+  startBattle(CREATOR_IDX, 'creator');
+}
+
+function loseBattle() {
+  scene = 'menu';
+  bgm.pause();
+  const boss = BOSSES[bossIdx];
+  // 재도전 시 넘겨줄 secret 종류 (가스터/제작자 유지)
+  const secretKind = creatorSecret ? 'creator' : (gasterSecret ? 'gaster' : undefined);
+  const isSecret = gasterSecret || creatorSecret;
+  // 보스1(수호자, index 0)이 아니면 로비로 돌아가기 버튼 제공
+  const showLobbyBtn = (bossIdx !== 0);
+  showOverlay(`
+    <h1 style="color:#ff3030">GAME OVER</h1>
+    <p>* ${boss.name}에게 패배했다...</p>
+    <p>버틴 시간: <span class="kt">${bgm.currentTime.toFixed(1)}초</span></p>
+    <p style="color:#888">하지만 당신은 포기하지 않을 것이다.</p>
+    <button class="btn" id="retryBtn">▶ 이 보스 다시 도전</button>
+    ${showLobbyBtn ? '<button class="btn" id="toLobbyBtn" style="margin-top:12px">▶ 로비로 돌아가기</button>' : ''}`);
+  document.getElementById('retryBtn').addEventListener('click', () => startBattle(bossIdx, secretKind));
+  if (showLobbyBtn) {
+    // 비밀/히든 보스 패배 시엔 기존 로비(nextBoss=1)로, 그 외엔 현재 보스가 다음인 로비로 복귀
+    const lobbyIdx = isSecret ? 1 : bossIdx;
+    document.getElementById('toLobbyBtn').addEventListener('click', () => { gasterSecret = false; creatorSecret = false; enterLobby(lobbyIdx); });
+  }
+}
+
+function winBattle() {
+  bgm.pause();
+  if (creatorSecret) {
+    // 히든 보스(제작자) 격파 → 최상위 히든 엔딩 후 로비로 복귀
+    creatorDefeated = true;
+    creatorSecret = false;
+    scene = 'menu';
+    showOverlay(`
+      <h1 style="color:#ff5a5a">THE CREATOR DOWN</h1>
+      <p>* 제작자가 코드 사이로 흩어지며 미소 짓는다.</p>
+      <p style="color:#888">「 여기까지 올 줄은 몰랐는걸. 이 세계는 이제 네 것이다. 」</p>
+      <p><span class="kt">[ 히든 보스: 제작자 격파! · 진정한 정복자 ]</span></p>
+      <button class="btn" id="creatorBtn">▶ 로비로 돌아가기</button>`);
+    document.getElementById('creatorBtn').addEventListener('click', () => enterLobby(1));
+    return;
+  }
+  if (gasterSecret) {
+    // 비밀 보스(가스터) 격파 → 비밀 엔딩 후 로비로 복귀
+    gasterDefeated = true;
+    gasterSecret = false;
+    scene = 'menu';
+    showOverlay(`
+      <h1 style="color:#dfe3ff">? ? ?</h1>
+      <p>* 조각난 얼굴이 흩어지며 속삭인다...</p>
+      <p style="color:#888">「 잊혀진 자를 찾아줘서 고맙다. 」</p>
+      <p><span class="kt">[ 비밀 보스: W.D. 가스터 격파! ]</span></p>
+      <button class="btn" id="secretBtn">▶ 로비로 돌아가기</button>`);
+    document.getElementById('secretBtn').addEventListener('click', () => enterLobby(1));
+    return;
+  }
+  const pos = NORMAL_ORDER.indexOf(bossIdx);
+  if (pos >= 0 && pos < NORMAL_ORDER.length - 1) {
+    // 다음 정규 보스로 → 로비
+    scene = 'menu';
+    const nextIdx = NORMAL_ORDER[pos + 1];
+    showOverlay(`
+      <h1 style="color:#ffcf3f">${BOSSES[bossIdx].name} 격파!</h1>
+      <p>* 시련을 넘었다.</p>
+      <p><span class="kt">로비</span>로 나아가 다음 존재 <span class="kt">${BOSSES[nextIdx].name}</span> 를 마주하라.</p>
+      <button class="btn" id="toLobbyBtn">▶ 로비로 이동</button>`);
+    document.getElementById('toLobbyBtn').addEventListener('click', () => enterLobby(nextIdx));
+  } else {
+    // 정규 최종 보스(샌즈) 클리어 → 진엔딩
+    scene = 'ending';
+    const secretHint = gasterDefeated
+      ? '<p style="color:#888">그리고 잊혀진 자의 비밀도 밝혀냈다...</p>'
+      : '<p style="color:#444">* 로비의 잠든 친구에게 아직 비밀이 남아있는 듯하다...</p>';
+    showOverlay(`
+      <h1 style="color:#ffcf3f">TRUE END</h1>
+      <p>* 게으른 미소마저 넘어섰다. 진정한 결의(DETERMINATION)!</p>
+      ${secretHint}
+      <button class="btn" id="restartBtn">▶ 처음부터 다시</button>`);
+    document.getElementById('restartBtn').addEventListener('click', () => { gasterDefeated = false; startBattle(0); });
+  }
+}
+
+function enterLobby(nextIdx) {
+  scene = 'lobby';
+  lobby = newLobby(nextIdx);
+  hideOverlay();
+  bossNameEl.textContent = '— 로비 —';
+  hpText.textContent = '— / —';
+  hpFill.style.width = '100%';
+  timerEl.textContent = '0.0';
+  // 로비 분위기 음악(잔잔하게 반복)
+  bgm.loop = true;
+  bgm.src = 'gentle_theme.wav';
+  bgm.volume = 0.35;
+  bgm.currentTime = 0;
+  bgm.play().catch(()=>{});
+}
+
+function showMenu() {
+  scene = 'menu';
+  showOverlay(`
+    <h1>SOUL BATTLE</h1>
+    <p>언더테일 스타일 보스전 · 각 보스마다 다른 <span class="kt">음악</span>과 <span class="kt">패턴</span></p>
+    <p>방향키로 붉은 하트를 움직여 총알을 피하세요.<br>
+       <span class="kt">수호자</span> → <span class="kt">심연</span> → <span class="kt">sans</span> 를 클리어하면 진엔딩!<br>
+       <span style="color:#555">…그리고 로비엔 잠든 비밀이 숨어있다.</span></p>
+    <button class="btn" id="startBtn">▶ 게임 시작</button>`);
+  document.getElementById('startBtn').addEventListener('click', () => startBattle(0));
+}
+
+// ===========================================================================
+// 메인 루프
+// ===========================================================================
+let lastTs = performance.now();
+function frame(ts) {
+  const dt = Math.min(50, ts - lastTs); lastTs = ts;
+  if (scene === 'battle' && state) battleFrame(dt);
+  else if (scene === 'practice' && state) practiceFrame(dt);
+  else if (scene === 'lobby' && lobby) lobbyFrame(dt);
+  requestAnimationFrame(frame);
+}
+
+showMenu();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
